@@ -51,9 +51,9 @@ jobs:
           ref: ${{ github.event.inputs.version }}
           path: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}
     
-      - name: Copying pnpm-workspace
+      - name: Applying patch
         run: |
-          cp -v ${{ github.workspace }}/pnpm-workspace.yaml ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app/pnpm-workspace.yaml
+          patch -p1 < ${{ github.workspace }}/loongarch64-override-electron-and-electron-builder.patch
         working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}
 
       - name: Set up Go
@@ -87,10 +87,6 @@ jobs:
       - name: Remove Kernel Directory for Linux
         run: rm -rf ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app/kernel-linux
 
-      - name: Overriding go-ole for loongarch64
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/kernel
-        run: go get github.com/go-ole/go-ole@6c7f902
-
       - name: Building Kernel
         uses: OpenListTeam/cgo-actions@v1
         with:
@@ -101,9 +97,12 @@ jobs:
           x-flags: github.com/${{ env.repo_owner }}/${{ env.repo_name }}/kernel/util.${{ matrix.config.build_args_suffix }}
           tags: "fts5 sqlcipher"
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Copy electron builder yml
+        run: cp -v ${{ github.workspace }}/electron-builder-linux-loong64.yml ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app/
         
       - name: Building Electron App
-        run: pnpm electron-builder --linux --config ${{ github.workspace }}/electron-builder-linux-loong64.yml --publish=never
+        run: pnpm electron-builder --linux --config electron-builder-linux-loong64.yml --publish=never
         working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app
         env:
           ELECTRON_MIRROR: "https://github.com/darkyzhou/electron-loong64/releases/download/"
