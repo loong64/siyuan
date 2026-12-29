@@ -102,6 +102,7 @@ curl -fsSL --retry 3 \
 
 python3 - "$SRC_DIR/cmake/external/onnxruntime_external_deps.cmake" <<'PYEOF'
 from pathlib import Path
+import re
 import sys
 
 path = Path(sys.argv[1])
@@ -113,26 +114,28 @@ if new_regex not in text:
     assert old_regex in text, "Could not find CPUINFO_SUPPORTED platform regex"
     text = text.replace(old_regex, new_regex, 1)
 
-marker = '    else()\n      onnxruntime_fetchcontent_declare(\n      pytorch_cpuinfo'
-replacement = (
-    '    elseif (onnxruntime_target_platform STREQUAL "loongarch64")\n'
-    '      message(STATUS "Applying LoongArch64 patch in cpuinfo")\n'
-    '      onnxruntime_fetchcontent_declare(\n'
-    '        pytorch_cpuinfo\n'
-    '        URL ${DEP_URL_pytorch_cpuinfo}\n'
-    '        URL_HASH SHA1=${DEP_SHA1_pytorch_cpuinfo}\n'
-    '        EXCLUDE_FROM_ALL\n'
-    '        PATCH_COMMAND\n'
-    '          ${Patch_EXECUTABLE} -p1 < ${PROJECT_SOURCE_DIR}/patches/cpuinfo/patch_cpuinfo_h_for_loong64.patch\n'
-    '        FIND_PACKAGE_ARGS NAMES cpuinfo\n'
-    '      )\n'
-    '    else()\n'
-    '      onnxruntime_fetchcontent_declare(\n'
-    '      pytorch_cpuinfo'
-)
 if 'patch_cpuinfo_h_for_loong64.patch' not in text:
-    assert marker in text, "Could not find pytorch_cpuinfo FetchContent block"
-    text = text.replace(marker, replacement, 1)
+    pattern = re.compile(
+        r'^([ \t]*)else\(\)\r?\n([ \t]*)onnxruntime_fetchcontent_declare\(\r?\n([ \t]*)pytorch_cpuinfo\b',
+        re.MULTILINE,
+    )
+    match = pattern.search(text)
+    assert match, "Could not find pytorch_cpuinfo FetchContent block"
+    i1, i2, i3 = match.group(1), match.group(2), match.group(3)
+    insertion = (
+        f'{i1}elseif (onnxruntime_target_platform STREQUAL "loongarch64")\n'
+        f'{i2}message(STATUS "Applying LoongArch64 patch in cpuinfo")\n'
+        f'{i2}onnxruntime_fetchcontent_declare(\n'
+        f'{i3}pytorch_cpuinfo\n'
+        f'{i3}URL ${{DEP_URL_pytorch_cpuinfo}}\n'
+        f'{i3}URL_HASH SHA1=${{DEP_SHA1_pytorch_cpuinfo}}\n'
+        f'{i3}EXCLUDE_FROM_ALL\n'
+        f'{i3}PATCH_COMMAND\n'
+        f'{i3}  ${{Patch_EXECUTABLE}} -p1 < ${{PROJECT_SOURCE_DIR}}/patches/cpuinfo/patch_cpuinfo_h_for_loong64.patch\n'
+        f'{i3}FIND_PACKAGE_ARGS NAMES cpuinfo\n'
+        f'{i2})\n'
+    )
+    text = text[:match.start()] + insertion + text[match.start():]
 
 path.write_text(text, encoding="utf-8")
 print("Patched cmake/external/onnxruntime_external_deps.cmake for loongarch64 cpuinfo")
