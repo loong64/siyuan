@@ -5,30 +5,28 @@ on:
   schedule:
     - cron: '0 */6 * * *' # 每6小时检查一次，避免过于频繁请求 API
 
+permissions:
+  actions: write
+  contents: read
+
 jobs:
   check-version:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0 # 获取所有标签以便检查本地是否存在
-
       - name: Get Latest SiYuan Version
         id: get_version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 获取 siyuan-note/siyuan 仓库的最新 Release 信息
-          # 使用 jq 解析 JSON，获取最新的 tag_name
-          LATEST_RELEASE_JSON=$(curl -s https://api.github.com/repos/siyuan-note/siyuan/releases/latest)
-          
-          LATEST_TAG=$(echo $LATEST_RELEASE_JSON | jq -r '.tag_name')
-          
+          # 使用带鉴权的 gh api 获取 siyuan-note/siyuan 最新 Release，避免匿名 API 限流及未加引号导致 JSON 损坏
+          LATEST_TAG=$(gh api repos/siyuan-note/siyuan/releases/latest --jq '.tag_name')
+
           if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" == "null" ]; then
             echo "Failed to fetch latest version"
             exit 1
           fi
 
-          echo "latest_tag=${LATEST_TAG}" >> $GITHUB_ENV
+          echo "latest_tag=${LATEST_TAG}" >> "$GITHUB_ENV"
           echo "Detected SiYuan Version: ${LATEST_TAG}"
 
       - name: Check if Release Already Exists
@@ -36,7 +34,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view ${{ env.latest_tag }} -R ${{ github.repository }} >/dev/null 2>&1 && echo "should_update=false" >> $GITHUB_ENV || echo "should_update=true" >> $GITHUB_ENV
+          gh release view "${{ env.latest_tag }}" -R "${{ github.repository }}" >/dev/null 2>&1 && echo "should_update=false" >> "$GITHUB_ENV" || echo "should_update=true" >> "$GITHUB_ENV"
 
       - name: Trigger Build Workflow
         if: env.should_update == 'true'
