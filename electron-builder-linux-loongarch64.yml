@@ -8,14 +8,15 @@ toolsets:
   # 静态运行时无需目标系统安装 libfuse2。
   appimage: "1.0.3"
 copyright: "© 2020-present Yunnan Liandi Technology Co., Ltd."
-artifactName: "siyuan-${version}-${os}-arm64.${ext}"
+artifactName: "siyuan-${version}-${os}-loongarch64.${ext}"
 extraMetadata:
   main: "electron-dist/main.js"
 directories:
   output: "build"
 files:
   - "electron-dist"
-afterPack: "./scripts/afterPack.js"
+# 暂不打包 pandoc，afterPack.js 在 Linux 下仅用于解压 pandoc.zip
+# afterPack: "./scripts/afterPack.js"
 # beforePack: "./scripts/beforePack.js"
 extraFiles:
   - from: "../LICENSE"
@@ -36,7 +37,7 @@ linux:
     }
   }
   extraResources:
-    - from: "kernel-linux-arm64"
+    - from: "kernel-linux-loongarch64"
       to: "kernel"
   target:
     - target: "tar.gz"
@@ -61,8 +62,8 @@ extraResources:
   - from: "stage"
     to: "stage"
     filter: ["**/*", "!ocr/runtime/**/*"]
-  # - from: "stage/ocr/runtime/linux-arm64"
-  #   to: "stage/ocr/runtime/linux-arm64"
+  - from: "stage/ocr/runtime/linux-loong64"
+    to: "stage/ocr/runtime/linux-loong64"
   - from: "guide"
     to: "guide"
     filter: "!**/{.DS_Store,.git,.gitignore,.idea}"

@@ -6,13 +6,12 @@ on:
       version:
         description: 'siyuan upstream version'
         required: true
-        default: 'v3.6.3'
+        default: 'v3.9.1'
 
 # ref https://docs.github.com/zh/actions/learn-github-actions/variables
 env:
-  repo_name: "siyuan"
-  repo_owner: "loong64"
-  package_json: "app/package.json"
+  upstream_repo: "siyuan-note/siyuan"
+  electron_version: "31.7.7"
 
 permissions:
   contents: write
@@ -25,41 +24,45 @@ jobs:
       matrix:
         config:
           - os: ubuntu-latest
-            name: ubuntu build linux.tar.gz
-            kernel_path: "./app/kernel-linux-loongarch64"
+            name: ubuntu build linux-loongarch64 (ABI1.0)
+            kernel_path: "app/kernel-linux-loongarch64"
             kernel_name: "SiYuan-Kernel"
-            build_args_prefix: "-s -w -X"
             build_args_suffix: "Mode=prod"
             goos: "linux"
             goarch: "loong64"
-            suffix: "linux.tar.gz"
+            builder_config: "electron-builder-linux-loongarch64.yml"
     steps:
       - name: Check release
         id: check_release
         run: |
           gh release view ${{ inputs.version }} -R ${{ github.repository }} >/dev/null 2>&1 && echo "create=0" >> $GITHUB_ENV || echo "create=1" >> $GITHUB_ENV
-
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/checkout@v6
+
+      - name: Checkout build repository
+        uses: actions/checkout@v6
         with:
           path: ${{ github.workspace }}
 
-      - uses: actions/checkout@v6
+      - name: Checkout SiYuan upstream
+        uses: actions/checkout@v6
         with:
-          repository: siyuan-note/siyuan
-          ref: ${{ github.event.inputs.version }}
-          path: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}
+          repository: ${{ env.upstream_repo }}
+          ref: ${{ inputs.version }}
+          path: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}
 
-      - name: Applying patch
+      - name: Patch pnpm-workspace.yaml for LoongArch64 (ABI1.0)
         run: |
-          patch -p1 < ${{ github.workspace }}/loongarch64-override-electron-and-electron-builder.patch
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}
+          python3 ${{ github.workspace }}/.github/scripts/patch-pnpm-workspace.py \
+            app/pnpm-workspace.yaml \
+            --electron-version "${{ env.electron_version }}"
+          git diff app/pnpm-workspace.yaml
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}
 
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/kernel/go.mod
+          go-version-file: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/kernel/go.mod
       - run: go version
 
       - name: Set up Node
@@ -68,77 +71,130 @@ jobs:
           node-version: 24
 
       - name: Install Node pnpm
-        run: npm install -g pnpm@11.12.0
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app
+        run: |
+          PACKAGE_MANAGER="$(node -p "require('./package.json').packageManager")"
+          echo "Installing ${PACKAGE_MANAGER}"
+          npm install --global --allow-scripts=pnpm "${PACKAGE_MANAGER}"
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app
 
       - name: Install Node Dependencies
         run: |
-          git add . && git diff HEAD --cached
           electron_use_remote_checksums=1 pnpm install --no-frozen-lockfile
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app
 
       - name: Building UI
         run: pnpm run build
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app
 
-      - name: Remove Build Directory
-        run: rm -rf ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app/build
+      - name: Prepare OCR Models
+        run: python3 scripts/prepare-ocr.py
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}
 
-      - name: Remove Kernel Directory for Linux
-        run: rm -rf ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app/kernel-linux
+      - name: Detect ONNX Runtime version from upstream Dockerfile
+        id: onnx_meta
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}
+        run: |
+          ONNX_VERSION="$(grep -E '^ARG ONNX_VERSION=' Dockerfile | head -n 1 | cut -d= -f2 || true)"
+          ONNX_COMMIT="$(grep -E '^ARG ONNX_COMMIT=' Dockerfile | head -n 1 | cut -d= -f2 || true)"
+          ONNX_VERSION="${ONNX_VERSION:-1.24.3}"
+          ONNX_COMMIT="${ONNX_COMMIT:-3a728b75062256951b6e19ce718907cf1a1d4cf0}"
+          echo "version=${ONNX_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit=${ONNX_COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "ONNX Runtime: v${ONNX_VERSION} (${ONNX_COMMIT})"
 
-      - name: Building Kernel
+      - name: Cache ONNX Runtime (ABI1.0)
+        id: onnx_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/onnx-artifacts
+          key: onnxruntime-abi1.0-${{ steps.onnx_meta.outputs.version }}-${{ steps.onnx_meta.outputs.commit }}-${{ hashFiles('.github/scripts/build-onnxruntime.sh', '.github/scripts/onnx-loong64-toolchain.cmake') }}
+
+      - name: Build ONNX Runtime for LoongArch64 (ABI1.0)
+        if: steps.onnx_cache.outputs.cache-hit != 'true'
+        run: |
+          bash ${{ github.workspace }}/.github/scripts/build-onnxruntime.sh \
+            --abi abi1.0 \
+            --output-dir "${{ github.workspace }}/onnx-artifacts" \
+            --onnx-version "${{ steps.onnx_meta.outputs.version }}" \
+            --onnx-commit "${{ steps.onnx_meta.outputs.commit }}"
+
+      - name: Stage ONNX Runtime Library
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}
+        run: |
+          mkdir -p app/stage/ocr/runtime/linux-loong64
+          cp -v "${{ github.workspace }}/onnx-artifacts/libonnxruntime.so" app/stage/ocr/runtime/linux-loong64/
+          cp -v "${{ github.workspace }}/onnx-artifacts/LICENSE" app/stage/ocr/runtime/linux-loong64/
+          cp -v "${{ github.workspace }}/onnx-artifacts/ThirdPartyNotices.txt" app/stage/ocr/runtime/linux-loong64/
+
+      - name: Building OCR Worker (glibc ABI1.0)
         uses: OpenListTeam/cgo-actions@v1
         with:
-          dir: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/kernel
+          dir: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/kernel
+          packages: './ocr/cmd/ocr-worker'
           targets: 'linux-loong64-abi1.0'
-          out-dir: "${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/${{ matrix.config.kernel_path }}"
+          out-dir: "${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app/stage/ocr/runtime/linux-loong64"
+          output: "siyuan-ocr"
+          flags: "-trimpath -ldflags=-s -w"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clean Build and Kernel Directories
+        run: |
+          rm -rf "${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app/build"
+          rm -rf "${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app/kernel"*
+
+      - name: Building Kernel (ABI1.0)
+        uses: OpenListTeam/cgo-actions@v1
+        with:
+          dir: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/kernel
+          targets: 'linux-loong64-abi1.0'
+          out-dir: "${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/${{ matrix.config.kernel_path }}"
           output: ${{ matrix.config.kernel_name }}
-          x-flags: github.com/${{ env.repo_owner }}/${{ env.repo_name }}/kernel/util.${{ matrix.config.build_args_suffix }}
+          x-flags: github.com/${{ env.upstream_repo }}/kernel/util.${{ matrix.config.build_args_suffix }}
           tags: "fts5 sqlcipher"
           github-token: ${{ secrets.GITHUB_TOKEN }}
-        
+
       - name: Copy electron builder yml
-        run: cp -v ${{ github.workspace }}/electron-builder-linux-loongarch64.yml ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app/
+        run: cp -v ${{ github.workspace }}/${{ matrix.config.builder_config }} ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app/
 
       - name: Building Electron App
-        run: pnpm electron-builder --linux --config electron-builder-linux-loongarch64.yml --publish=never
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app
+        run: pnpm electron-builder --linux --config ${{ matrix.config.builder_config }} --publish=never
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app
         env:
           ELECTRON_MIRROR: "https://github.com/loong64-abi1-0/electron/releases/download/"
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: 5
           electron_use_remote_checksums: 1
 
       - name: Create release
         if: env.create == '1'
         run: |
           latestFlag="--latest=true"
-          gh release create ${{ github.event.inputs.version }} -R ${{ github.repository }} --title ${{ github.event.inputs.version }} --notes "**Full Changelog**: [${{ github.event.inputs.version }}](https://github.com/siyuan-note/siyuan/releases/tag/${{ github.event.inputs.version }})" ${latestFlag} || true
+          gh release create ${{ inputs.version }} -R ${{ github.repository }} --title ${{ inputs.version }} --notes "**Full Changelog**: [${{ inputs.version }}](https://github.com/${{ env.upstream_repo }}/releases/tag/${{ inputs.version }})" ${latestFlag} || true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign Release
-        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}
         shell: bash
         run: |
           cd app/build/
 
           # 开启 nullglob：如果没有匹配文件，glob 展开为空字符串，而不是保留通配符本身
           shopt -s nullglob
-          
+
           files=(*.deb *.tar.gz)
-          
+
           if [ ${#files[@]} -eq 0 ]; then
               echo "No .deb or .tar.gz files found."
               exit 1
           fi
-          
+
           echo "Processing ${#files[@]} files..."
-          
+
           # 生成校验和文件
           for f in "${files[@]}"; do
               sha256sum "$f" > "$f.sha256"
           done
-          
+
           ls -lFh "${files[@]/%/.sha256}"
 
       - name: Upload to release
@@ -147,8 +203,8 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          cd ${{ github.workspace }}/go/src/github.com/${{ env.repo_owner }}/${{ env.repo_name }}/app/build
+          cd ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app/build
           files=(*.deb *.tar.gz *.sha256)
           for i in "${files[@]}"; do
-            gh release upload  ${{ github.event.inputs.version }} $i --repo ${{ github.repository }}
+            gh release upload ${{ inputs.version }} "$i" --repo ${{ github.repository }} --clobber
           done
