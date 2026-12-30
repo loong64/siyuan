@@ -41,13 +41,14 @@ linux:
       to: "kernel"
   target:
     - target: "tar.gz"
-      arch: "loongarch64"
+      arch: "loong64"
     # - target: "AppImage"
     #   arch: "arm64"
-    - target: "deb"
-      arch: "loongarch64"
+    # ABI1.0 系统 dpkg 架构名为 loongarch64，不发布 deb，仅发布 tar.gz
+    # - target: "deb"
+    #   arch: "loong64"
     # - target: "rpm"
-    #   arch: "loongarch64"
+    #   arch: "loong64"
 
 appImage:
   # 保留现有压缩格式，兼容安装包检查工具。
