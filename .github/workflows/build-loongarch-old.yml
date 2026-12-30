@@ -134,7 +134,6 @@ jobs:
           targets: 'linux-loong64-abi1.0'
           out-dir: "${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app/stage/ocr/runtime/linux-loong64"
           output: "siyuan-ocr"
-          flags: "-trimpath -ldflags=-s -w"
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Clean Build and Kernel Directories
