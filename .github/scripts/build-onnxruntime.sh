@@ -43,8 +43,8 @@ mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
 
 case "$ABI" in
     abi2.0)
-        # GCC 12.3.0 + glibc 2.38 (ABI2.0 baseline)
-        TOOLCHAIN_URL="https://github.com/loong64/cross-tools/releases/download/20261124/x86_64-cross-tools-loongarch64-unknown-linux-gnu-baseline.tar.xz"
+        # GCC 14.4.0 + glibc 2.38 (ABI2.0 stable; GCC 14+ required for -mlsx/-mlasx)
+        TOOLCHAIN_URL="https://github.com/loong64/cross-tools/releases/download/20261124/x86_64-cross-tools-loongarch64-unknown-linux-gnu-stable.tar.xz"
         ;;
     abi1.0)
         # GCC 14.2.0 + glibc 2.28 (ABI1.0 oldworld)

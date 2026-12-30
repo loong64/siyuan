@@ -141,6 +141,10 @@ jobs:
           rm -rf "${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app/build"
           rm -rf "${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/app/kernel"*
 
+      - name: Upgrade go-ole for loong64 support
+        run: go get github.com/go-ole/go-ole@28687b437c4b
+        working-directory: ${{ github.workspace }}/go/src/github.com/${{ env.upstream_repo }}/kernel
+
       - name: Building Kernel (ABI1.0)
         uses: OpenListTeam/cgo-actions@v1
         with:
